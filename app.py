@@ -7,6 +7,7 @@ Run with: streamlit run app.py
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Optional
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -18,12 +19,16 @@ from export import (
     players_to_json,
     players_to_whatsapp,
 )
-from queue_manager import get_queue_manager
+from models import Player
+from queue_manager import QueueManager, get_queue_manager
 from utils import (
     players_to_dataframe,
     registration_status_badge,
     success_message,
 )
+
+REGISTERED_MATCH_SESSION_KEY = "registered_match_session_id"
+LAST_REGISTERED_PLAYER_KEY = "last_registered"
 
 # ---------------------------------------------------------------------------
 # Page config
@@ -88,6 +93,32 @@ st.markdown(
 )
 
 manager = get_queue_manager()
+
+
+def browser_has_registered_this_match() -> bool:
+    """True if this browser already joined during the current admin session."""
+    return (
+        st.session_state.get(REGISTERED_MATCH_SESSION_KEY) == manager.session_id
+    )
+
+
+def get_browser_registered_player() -> Optional[Player]:
+    """Return the player this browser registered, if still in the queue."""
+    if not browser_has_registered_this_match():
+        return None
+    player_id = st.session_state.get(LAST_REGISTERED_PLAYER_KEY)
+    if not player_id:
+        return None
+    return next(
+        (p for p in manager.get_all_players() if p.id == player_id),
+        None,
+    )
+
+
+def mark_browser_registered(player_id: str, queue_manager: QueueManager) -> None:
+    """Lock this browser to one registration until admin resets the session."""
+    st.session_state[REGISTERED_MATCH_SESSION_KEY] = queue_manager.session_id
+    st.session_state[LAST_REGISTERED_PLAYER_KEY] = player_id
 
 
 # ---------------------------------------------------------------------------
@@ -289,40 +320,52 @@ st.markdown("")
 
 
 # ---------------------------------------------------------------------------
-# Registration form
+# Registration form (one join per browser per match session)
 # ---------------------------------------------------------------------------
 
-with st.form("registration_form", clear_on_submit=True):
-    player_name = st.text_input(
-        "Name",
-        placeholder="Enter your name",
-        max_chars=80,
-    )
-    submitted = st.form_submit_button(
-        "Join Queue",
-        type="primary",
-        use_container_width=True,
-    )
+registered_player = get_browser_registered_player()
 
-if submitted:
-    player, error = manager.register_player(player_name)
-    if error:
-        st.error(error)
-    else:
-        st.session_state["last_registered"] = player.id
-        st.balloons()
-        st.toast(
-            f"Welcome, {player.name}! Queue #{player.queue_number}",
-            icon="✅",
+if registered_player:
+    st.success(success_message(registered_player))
+    st.info(
+        "You are already registered for this session. "
+        "The registration form is hidden on this browser."
+    )
+elif browser_has_registered_this_match():
+    st.warning(
+        "You already registered from this browser for this session. "
+        "You cannot join again until the admin starts a new session."
+    )
+else:
+    with st.form("registration_form", clear_on_submit=True):
+        player_name = st.text_input(
+            "Name",
+            placeholder="Enter your name",
+            max_chars=80,
         )
-        st.rerun()
+        submitted = st.form_submit_button(
+            "Join Queue",
+            type="primary",
+            use_container_width=True,
+        )
 
-if "last_registered" in st.session_state:
-    all_players = manager.get_all_players()
-    last_id = st.session_state["last_registered"]
-    last_player = next((p for p in all_players if p.id == last_id), None)
-    if last_player:
-        st.success(success_message(last_player))
+    if submitted:
+        if browser_has_registered_this_match():
+            st.error(
+                "You have already registered from this browser for this session."
+            )
+        else:
+            player, error = manager.register_player(player_name)
+            if error:
+                st.error(error)
+            else:
+                mark_browser_registered(player.id, manager)
+                st.balloons()
+                st.toast(
+                    f"Welcome, {player.name}! Queue #{player.queue_number}",
+                    icon="✅",
+                )
+                st.rerun()
 
 st.markdown("")
 

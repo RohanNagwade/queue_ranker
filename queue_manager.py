@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import uuid
 from datetime import datetime
 from typing import List, Optional, Tuple
 
@@ -24,6 +25,7 @@ class QueueManager:
         self._capacity = capacity
         self._next_queue_number = 1
         self._registration_open = True
+        self._session_id = str(uuid.uuid4())
 
     # ------------------------------------------------------------------
     # Properties (read-only snapshots; callers should not mutate)
@@ -40,6 +42,11 @@ class QueueManager:
     @property
     def next_queue_number(self) -> int:
         return self._next_queue_number
+
+    @property
+    def session_id(self) -> str:
+        """Unique id for the current match session; changes on admin reset."""
+        return self._session_id
 
     # ------------------------------------------------------------------
     # Registration
@@ -135,6 +142,7 @@ class QueueManager:
             self._players.clear()
             self._next_queue_number = 1
             self._registration_open = True
+            self._session_id = str(uuid.uuid4())
 
     # ------------------------------------------------------------------
     # Queries
